@@ -60,6 +60,13 @@ VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
 
 VkPipeline graphics_pipeline = VK_NULL_HANDLE;
 
+// Состояние UI / сцены (тройка: смена проекции и трансформаций)
+bool use_perspective = true;
+glm::vec3 cube_position = glm::vec3(0.0f);
+glm::vec3 cube_rotation_deg = glm::vec3(0.0f); // градусы
+glm::vec3 cube_scale = glm::vec3(1.0f);
+bool auto_rotate = true;
+
 std::vector<char> readFile(const char* path) {
 	std::ifstream file(path, std::ios::ate | std::ios::binary);
 	if (!file.is_open()) {
@@ -380,33 +387,64 @@ void shutdown() {
 void update(double time) {
 	auto& context = graphics::internal::context;
 
+	ImGui::ShowDemoWindow();
+
+	ImGui::Begin("Lab 1 Controls");
+	ImGui::Text("Projection");
+	if (ImGui::RadioButton("Perspective", use_perspective)) {
+		use_perspective = true;
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("Orthographic", !use_perspective)) {
+		use_perspective = false;
+	}
+
+	ImGui::Separator();
+	ImGui::Text("Transforms");
+	ImGui::DragFloat3("Position", &cube_position.x, 0.01f);
+	ImGui::DragFloat3("Rotation (deg)", &cube_rotation_deg.x, 1.0f);
+	ImGui::DragFloat3("Scale", &cube_scale.x, 0.01f, 0.01f, 10.0f);
+	ImGui::Checkbox("Auto rotate Y", &auto_rotate);
+	ImGui::End();
+
 	UniformBufferObject ubo{};
 
-	// Model: куб медленно крутится
-	glm::mat4 model = glm::rotate(
-		glm::mat4(1.0f),
-		static_cast<float>(time),
-		glm::vec3(0.0f, 1.0f, 0.0f)
-	);
+	// Model: перенос * поворот * масштаб (+ автоповорот по желанию)
+	glm::mat4 model = glm::mat4(1.0f);
+	model = glm::translate(model, cube_position);
 
-	// View: камера смотрит на центр
-	glm::mat4 view = glm::lookAt(
-		glm::vec3(2.0f, 2.0f, 2.0f),
-		glm::vec3(0.0f, 0.0f, 0.0f),
-		glm::vec3(0.0f, 1.0f, 0.0f)
-	);
+	glm::vec3 rotation = cube_rotation_deg;
+	if (auto_rotate) {
+		rotation.y += static_cast<float>(time) * 50.0f; // градусы
+	}
+	model = glm::rotate(model, glm::radians(rotation.x), glm::vec3(1.0f, 0.0f, 0.0f));
+	model = glm::rotate(model, glm::radians(rotation.y), glm::vec3(0.0f, 1.0f, 0.0f));
+	model = glm::rotate(model, glm::radians(rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
+	model = glm::scale(model, cube_scale);
 
-	// Proj: перспектива
+	const glm::vec3 eye(2.0f, 2.0f, 2.0f);
+	const glm::vec3 center(0.0f, 0.0f, 0.0f);
+
+	glm::mat4 view = glm::lookAt(eye, center, glm::vec3(0.0f, 1.0f, 0.0f));
+
 	const float aspect =
 		context.swapchain_extent.width /
 		static_cast<float>(context.swapchain_extent.height);
 
-	glm::mat4 proj = glm::perspective(
-		glm::radians(45.0f),
-		aspect,
-		0.1f,
-		100.0f
-	);
+	// RH_ZO: правая система координат, глубина 0..1 под Vulkan
+	// (обычный glm::ortho из-за глубины OpenGL давал пустой экран)
+	glm::mat4 proj(1.0f);
+	if (use_perspective) {
+		proj = glm::perspectiveRH_ZO(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+	} else {
+		const float distance = glm::length(eye - center);
+		const float half_height = distance * tan(glm::radians(45.0f) * 0.5f);
+		proj = glm::orthoRH_ZO(
+			-half_height * aspect, half_height * aspect,
+			-half_height, half_height,
+			0.1f, 100.0f
+		);
+	}
 
 	// В Vulkan ось Y вниз — переворачиваем
 	proj[1][1] *= -1.0f;
@@ -416,8 +454,6 @@ void update(double time) {
 	memcpy(ubo.proj, &proj[0][0], sizeof(ubo.proj));
 
 	memcpy(uniform_mapped, &ubo, sizeof(ubo));
-
-	ImGui::ShowDemoWindow();
 }
 
 void render(const graphics::internal::FrameData& fd) {
