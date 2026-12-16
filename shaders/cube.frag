@@ -1,7 +1,39 @@
 #version 450
 
+layout(binding = 0) uniform UniformBufferObject {
+	mat4 model;
+	mat4 view;
+	mat4 proj;
+	vec4 cameraPos;
+	vec4 lightDirection;
+	vec4 lightColor;
+	vec4 ambientColor;
+	vec4 albedo;
+	vec4 specular;
+} ubo;
+
+layout(location = 0) in vec3 fragPosWorld;
+layout(location = 1) in vec3 fragNormalWorld;
+
 layout(location = 0) out vec4 outColor;
 
 void main() {
-	outColor = vec4(0.8, 0.8, 0.8, 1.0);
+	vec3 N = normalize(fragNormalWorld);
+	// Направленный свет: направление от фрагмента к источнику = -direction
+	vec3 L = normalize(-ubo.lightDirection.xyz);
+	vec3 V = normalize(ubo.cameraPos.xyz - fragPosWorld);
+	vec3 H = normalize(L + V);
+
+	vec3 albedo = ubo.albedo.rgb;
+	vec3 light = ubo.lightColor.rgb * ubo.lightColor.a;
+	vec3 ambient = ubo.ambientColor.rgb * albedo;
+
+	float NdotL = max(dot(N, L), 0.0);
+	vec3 diffuse = NdotL * light * albedo;
+
+	float shininess = max(ubo.specular.a, 1.0);
+	float NdotH = max(dot(N, H), 0.0);
+	vec3 specular = pow(NdotH, shininess) * light * ubo.specular.rgb;
+
+	outColor = vec4(ambient + diffuse + specular, 1.0);
 }

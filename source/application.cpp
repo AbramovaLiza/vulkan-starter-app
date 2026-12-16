@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <imgui.h>
@@ -8,43 +9,72 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-const float cube_vertices[] = {
-	// x,    y,    z
-	-0.5f, -0.5f, -0.5f, // 0
-	 0.5f, -0.5f, -0.5f, // 1
-	 0.5f,  0.5f, -0.5f, // 2
-	-0.5f,  0.5f, -0.5f, // 3
-	-0.5f, -0.5f,  0.5f, // 4
-	 0.5f, -0.5f,  0.5f, // 5
-	 0.5f,  0.5f,  0.5f, // 6
-	-0.5f,  0.5f,  0.5f, // 7
+// Позиция + нормаль (нормали граней куба генерируются процедурно)
+struct Vertex {
+	float px, py, pz;
+	float nx, ny, nz;
+};
+
+// 24 вершины: по 4 на грань с одинаковой нормалью грани
+const Vertex cube_vertices[] = {
+	// задняя (z = -0.5), нормаль -Z
+	{-0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f},
+	{ 0.5f, -0.5f, -0.5f,  0.0f,  0.0f, -1.0f},
+	{ 0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f},
+	{-0.5f,  0.5f, -0.5f,  0.0f,  0.0f, -1.0f},
+	// передняя (z = +0.5), нормаль +Z
+	{-0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f},
+	{ 0.5f, -0.5f,  0.5f,  0.0f,  0.0f,  1.0f},
+	{ 0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f},
+	{-0.5f,  0.5f,  0.5f,  0.0f,  0.0f,  1.0f},
+	// низ (y = -0.5), нормаль -Y
+	{-0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f},
+	{ 0.5f, -0.5f, -0.5f,  0.0f, -1.0f,  0.0f},
+	{ 0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f},
+	{-0.5f, -0.5f,  0.5f,  0.0f, -1.0f,  0.0f},
+	// верх (y = +0.5), нормаль +Y
+	{-0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f},
+	{ 0.5f,  0.5f, -0.5f,  0.0f,  1.0f,  0.0f},
+	{ 0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f},
+	{-0.5f,  0.5f,  0.5f,  0.0f,  1.0f,  0.0f},
+	// лево (x = -0.5), нормаль -X
+	{-0.5f, -0.5f, -0.5f, -1.0f,  0.0f,  0.0f},
+	{-0.5f,  0.5f, -0.5f, -1.0f,  0.0f,  0.0f},
+	{-0.5f,  0.5f,  0.5f, -1.0f,  0.0f,  0.0f},
+	{-0.5f, -0.5f,  0.5f, -1.0f,  0.0f,  0.0f},
+	// право (x = +0.5), нормаль +X
+	{ 0.5f, -0.5f, -0.5f,  1.0f,  0.0f,  0.0f},
+	{ 0.5f,  0.5f, -0.5f,  1.0f,  0.0f,  0.0f},
+	{ 0.5f,  0.5f,  0.5f,  1.0f,  0.0f,  0.0f},
+	{ 0.5f, -0.5f,  0.5f,  1.0f,  0.0f,  0.0f},
 };
 
 const uint32_t cube_indices[] = {
-	// задняя грань (z = -0.5)
-	0, 1, 2,  2, 3, 0,
-	// передняя (z = +0.5)
-	4, 6, 5,  6, 4, 7,
-	// низ (y = -0.5)
-	0, 5, 1,  5, 0, 4,
-	// верх (y = +0.5)
-	3, 2, 6,  6, 7, 3,
-	// лево (x = -0.5)
-	0, 3, 7,  7, 4, 0,
-	// право (x = +0.5)
-	1, 5, 6,  6, 2, 1,
+	0, 1, 2,  2, 3, 0,       // задняя
+	4, 6, 5,  6, 4, 7,       // передняя
+	8, 10, 9,  10, 8, 11,    // низ
+	12, 13, 14,  14, 15, 12, // верх
+	16, 17, 18,  18, 19, 16, // лево
+	20, 23, 22,  22, 21, 20, // право
 };
 
+// std140-совместимый UBO (все vec4 / mat4 выровнены на 16 байт)
 struct UniformBufferObject {
 	float model[16];
 	float view[16];
 	float proj[16];
+	float cameraPos[4];
+	float lightDirection[4];
+	float lightColor[4];   // rgb + intensity в w
+	float ambientColor[4];
+	float albedo[4];
+	float specular[4];     // rgb + shininess в w
 };
 
 namespace application {
 
-VkBuffer vertex_buffer = VK_NULL_HANDLE; // коробка с данными под GPU
-VmaAllocation vertex_allocation = VK_NULL_HANDLE; // ячейка памяти, куда положена коробка
+VkBuffer vertex_buffer = VK_NULL_HANDLE;
+VmaAllocation vertex_allocation = VK_NULL_HANDLE;
 
 VkBuffer index_buffer = VK_NULL_HANDLE;
 VmaAllocation index_allocation = VK_NULL_HANDLE;
@@ -60,12 +90,30 @@ VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
 
 VkPipeline graphics_pipeline = VK_NULL_HANDLE;
 
-// Состояние UI / сцены (тройка: смена проекции и трансформаций)
-bool use_perspective = true;
+// Камера
+glm::vec3 camera_position = glm::vec3(2.0f, 2.0f, 2.0f);
+// pitch/yaw так, чтобы с (2,2,2) смотреть в начало координат
+glm::vec3 camera_rotation_deg = glm::vec3(-35.264f, -135.0f, 0.0f); // pitch, yaw, roll
+float camera_fov_deg = 45.0f;
+float camera_near = 0.1f;
+float camera_far = 100.0f;
+
+// Модель
 glm::vec3 cube_position = glm::vec3(0.0f);
-glm::vec3 cube_rotation_deg = glm::vec3(0.0f); // градусы
+glm::vec3 cube_rotation_deg = glm::vec3(0.0f);
 glm::vec3 cube_scale = glm::vec3(1.0f);
 bool auto_rotate = true;
+
+// Направленный свет
+glm::vec3 light_direction = glm::vec3(-0.5f, -1.0f, -0.3f);
+glm::vec3 light_color = glm::vec3(1.0f, 1.0f, 1.0f);
+float light_intensity = 1.0f;
+
+// Ambient + материал (Блинн-Фонг) 
+glm::vec3 ambient_color = glm::vec3(0.1f, 0.1f, 0.12f);
+glm::vec3 material_albedo = glm::vec3(0.8f, 0.35f, 0.25f);
+glm::vec3 material_specular = glm::vec3(1.0f, 1.0f, 1.0f);
+float material_shininess = 32.0f;
 
 std::vector<char> readFile(const char* path) {
 	std::ifstream file(path, std::ios::ate | std::ios::binary);
@@ -83,6 +131,7 @@ std::vector<char> readFile(const char* path) {
 
 bool initialize() {
 	auto& context = graphics::internal::context;
+
 	// --- vertex buffer ---
 	VkBufferCreateInfo vb_info{};
 	vb_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -100,6 +149,7 @@ bool initialize() {
 	vmaMapMemory(context.allocator, vertex_allocation, &vertex_data);
 	memcpy(vertex_data, cube_vertices, sizeof(cube_vertices));
 	vmaUnmapMemory(context.allocator, vertex_allocation);
+
 	// --- index buffer ---
 	VkBufferCreateInfo ib_info{};
 	ib_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -117,7 +167,7 @@ bool initialize() {
 	vmaMapMemory(context.allocator, index_allocation, &index_data);
 	memcpy(index_data, cube_indices, sizeof(cube_indices));
 	vmaUnmapMemory(context.allocator, index_allocation);
-	
+
 	// --- uniform buffer ---
 	VkBufferCreateInfo ub_info{};
 	ub_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -141,7 +191,7 @@ bool initialize() {
 	ubo_binding.binding = 0;
 	ubo_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	ubo_binding.descriptorCount = 1;
-	ubo_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+	ubo_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 	VkDescriptorSetLayoutCreateInfo layout_info{};
 	layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -149,7 +199,7 @@ bool initialize() {
 	layout_info.pBindings = &ubo_binding;
 
 	if (vkCreateDescriptorSetLayout(context.device, &layout_info, nullptr,
-		                                &descriptor_set_layout) != VK_SUCCESS) {
+	                                &descriptor_set_layout) != VK_SUCCESS) {
 		return false;
 	}
 
@@ -231,7 +281,7 @@ bool initialize() {
 	if (vkCreateShaderModule(context.device, &frag_module_info, nullptr, &frag_module) != VK_SUCCESS) {
 		vkDestroyShaderModule(context.device, vert_module, nullptr);
 		return false;
-		}
+	}
 
 	VkPipelineShaderStageCreateInfo vert_stage{};
 	vert_stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -244,27 +294,32 @@ bool initialize() {
 	frag_stage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	frag_stage.module = frag_module;
 	frag_stage.pName = "main";
-		
+
 	VkPipelineShaderStageCreateInfo shader_stages[] = { vert_stage, frag_stage };
 
-	// --- vertex input: 3 float = position ---
+	// --- vertex input: position + normal ---
 	VkVertexInputBindingDescription binding{};
 	binding.binding = 0;
-	binding.stride = sizeof(float) * 3;
+	binding.stride = sizeof(Vertex);
 	binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
 
-	VkVertexInputAttributeDescription attribute{};
-	attribute.binding = 0;
-	attribute.location = 0;
-	attribute.format = VK_FORMAT_R32G32B32_SFLOAT;
-	attribute.offset = 0;
+	VkVertexInputAttributeDescription attributes[2]{};
+	attributes[0].binding = 0;
+	attributes[0].location = 0;
+	attributes[0].format = VK_FORMAT_R32G32B32_SFLOAT;
+	attributes[0].offset = offsetof(Vertex, px);
+
+	attributes[1].binding = 0;
+	attributes[1].location = 1;
+	attributes[1].format = VK_FORMAT_R32G32B32_SFLOAT;
+	attributes[1].offset = offsetof(Vertex, nx);
 
 	VkPipelineVertexInputStateCreateInfo vertex_input{};
 	vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 	vertex_input.vertexBindingDescriptionCount = 1;
 	vertex_input.pVertexBindingDescriptions = &binding;
-	vertex_input.vertexAttributeDescriptionCount = 1;
-	vertex_input.pVertexAttributeDescriptions = &attribute;
+	vertex_input.vertexAttributeDescriptionCount = 2;
+	vertex_input.pVertexAttributeDescriptions = attributes;
 
 	VkPipelineInputAssemblyStateCreateInfo input_assembly{};
 	input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -387,71 +442,128 @@ void shutdown() {
 void update(double time) {
 	auto& context = graphics::internal::context;
 
-	ImGui::ShowDemoWindow();
+	ImGui::Begin("Lab 2 — Camera & Lighting");
 
-	ImGui::Begin("Lab 1 Controls");
-	ImGui::Text("Projection");
-	if (ImGui::RadioButton("Perspective", use_perspective)) {
-		use_perspective = true;
-	}
-	ImGui::SameLine();
-	if (ImGui::RadioButton("Orthographic", !use_perspective)) {
-		use_perspective = false;
+	if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::DragFloat3("Position##cam", &camera_position.x, 0.05f);
+		ImGui::DragFloat3("Rotation (pitch/yaw/roll)", &camera_rotation_deg.x, 0.5f);
+		ImGui::SliderFloat("FOV (deg)", &camera_fov_deg, 10.0f, 120.0f);
+		ImGui::DragFloat("Near", &camera_near, 0.01f, 0.01f, 10.0f);
+		ImGui::DragFloat("Far", &camera_far, 1.0f, 1.0f, 1000.0f);
 	}
 
-	ImGui::Separator();
-	ImGui::Text("Transforms");
-	ImGui::DragFloat3("Position", &cube_position.x, 0.01f);
-	ImGui::DragFloat3("Rotation (deg)", &cube_rotation_deg.x, 1.0f);
-	ImGui::DragFloat3("Scale", &cube_scale.x, 0.01f, 0.01f, 10.0f);
-	ImGui::Checkbox("Auto rotate Y", &auto_rotate);
+	if (ImGui::CollapsingHeader("Model", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::DragFloat3("Position##model", &cube_position.x, 0.01f);
+		ImGui::DragFloat3("Rotation (deg)##model", &cube_rotation_deg.x, 1.0f);
+		ImGui::DragFloat3("Scale##model", &cube_scale.x, 0.01f, 0.01f, 10.0f);
+		ImGui::Checkbox("Auto rotate Y", &auto_rotate);
+	}
+
+	if (ImGui::CollapsingHeader("Directional Light", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::DragFloat3("Direction", &light_direction.x, 0.01f);
+		ImGui::ColorEdit3("Color##light", &light_color.x);
+		ImGui::SliderFloat("Intensity", &light_intensity, 0.0f, 5.0f);
+	}
+
+	if (ImGui::CollapsingHeader("Ambient", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::ColorEdit3("Ambient color", &ambient_color.x);
+	}
+
+	if (ImGui::CollapsingHeader("Material (Blinn-Phong)", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::ColorEdit3("Albedo", &material_albedo.x);
+		ImGui::ColorEdit3("Specular color", &material_specular.x);
+		ImGui::SliderFloat("Shininess", &material_shininess, 1.0f, 256.0f);
+	}
+
 	ImGui::End();
 
 	UniformBufferObject ubo{};
 
-	// Model: перенос * поворот * масштаб (+ автоповорот по желанию)
+	// Model
 	glm::mat4 model = glm::mat4(1.0f);
 	model = glm::translate(model, cube_position);
 
 	glm::vec3 rotation = cube_rotation_deg;
 	if (auto_rotate) {
-		rotation.y += static_cast<float>(time) * 50.0f; // градусы
+		rotation.y += static_cast<float>(time) * 50.0f;
 	}
 	model = glm::rotate(model, glm::radians(rotation.x), glm::vec3(1.0f, 0.0f, 0.0f));
 	model = glm::rotate(model, glm::radians(rotation.y), glm::vec3(0.0f, 1.0f, 0.0f));
 	model = glm::rotate(model, glm::radians(rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
 	model = glm::scale(model, cube_scale);
 
-	const glm::vec3 eye(2.0f, 2.0f, 2.0f);
-	const glm::vec3 center(0.0f, 0.0f, 0.0f);
+	// Camera: позиция + поворот (pitch/yaw/roll) → lookAt
+	const float pitch = glm::radians(camera_rotation_deg.x);
+	const float yaw = glm::radians(camera_rotation_deg.y);
+	const float roll = glm::radians(camera_rotation_deg.z);
 
-	glm::mat4 view = glm::lookAt(eye, center, glm::vec3(0.0f, 1.0f, 0.0f));
+	glm::vec3 forward;
+	forward.x = cosf(pitch) * sinf(yaw);
+	forward.y = sinf(pitch);
+	forward.z = cosf(pitch) * cosf(yaw);
+	forward = glm::normalize(forward);
+
+	glm::vec3 world_up(0.0f, 1.0f, 0.0f);
+	glm::vec3 right = glm::normalize(glm::cross(forward, world_up));
+	if (glm::length(right) < 1e-5f) {
+		right = glm::vec3(1.0f, 0.0f, 0.0f);
+	}
+	glm::vec3 up = glm::normalize(glm::cross(right, forward));
+
+	// roll вокруг forward
+	const float c = cosf(roll);
+	const float s = sinf(roll);
+	up = glm::normalize(c * up + s * right);
+
+	glm::mat4 view = glm::lookAt(camera_position, camera_position + forward, up);
 
 	const float aspect =
 		context.swapchain_extent.width /
 		static_cast<float>(context.swapchain_extent.height);
 
-	// RH_ZO: правая система координат, глубина 0..1 под Vulkan
-	// (обычный glm::ortho из-за глубины OpenGL давал пустой экран)
-	glm::mat4 proj(1.0f);
-	if (use_perspective) {
-		proj = glm::perspectiveRH_ZO(glm::radians(45.0f), aspect, 0.1f, 100.0f);
-	} else {
-		const float distance = glm::length(eye - center);
-		const float half_height = distance * tan(glm::radians(45.0f) * 0.5f);
-		proj = glm::orthoRH_ZO(
-			-half_height * aspect, half_height * aspect,
-			-half_height, half_height,
-			0.1f, 100.0f
-		);
-	}
-
-	// В Vulkan ось Y вниз — переворачиваем
+	glm::mat4 proj = glm::perspectiveRH_ZO(
+		glm::radians(camera_fov_deg), aspect, camera_near, camera_far);
 	proj[1][1] *= -1.0f;
 
 	memcpy(ubo.model, &model[0][0], sizeof(ubo.model));
 	memcpy(ubo.view, &view[0][0], sizeof(ubo.view));
 	memcpy(ubo.proj, &proj[0][0], sizeof(ubo.proj));
+
+	ubo.cameraPos[0] = camera_position.x;
+	ubo.cameraPos[1] = camera_position.y;
+	ubo.cameraPos[2] = camera_position.z;
+	ubo.cameraPos[3] = 1.0f;
+
+	glm::vec3 light_dir_n = light_direction;
+	if (glm::length(light_dir_n) < 1e-5f) {
+		light_dir_n = glm::vec3(0.0f, -1.0f, 0.0f);
+	} else {
+		light_dir_n = glm::normalize(light_dir_n);
+	}
+	ubo.lightDirection[0] = light_dir_n.x;
+	ubo.lightDirection[1] = light_dir_n.y;
+	ubo.lightDirection[2] = light_dir_n.z;
+	ubo.lightDirection[3] = 0.0f;
+
+	ubo.lightColor[0] = light_color.x;
+	ubo.lightColor[1] = light_color.y;
+	ubo.lightColor[2] = light_color.z;
+	ubo.lightColor[3] = light_intensity;
+
+	ubo.ambientColor[0] = ambient_color.x;
+	ubo.ambientColor[1] = ambient_color.y;
+	ubo.ambientColor[2] = ambient_color.z;
+	ubo.ambientColor[3] = 1.0f;
+
+	ubo.albedo[0] = material_albedo.x;
+	ubo.albedo[1] = material_albedo.y;
+	ubo.albedo[2] = material_albedo.z;
+	ubo.albedo[3] = 1.0f;
+
+	ubo.specular[0] = material_specular.x;
+	ubo.specular[1] = material_specular.y;
+	ubo.specular[2] = material_specular.z;
+	ubo.specular[3] = material_shininess;
 
 	memcpy(uniform_mapped, &ubo, sizeof(ubo));
 }
@@ -467,8 +579,8 @@ void render(const graphics::internal::FrameData& fd) {
 	vkBeginCommandBuffer(fd.command_buffer, &begin_info);
 
 	VkClearValue clear_values[2]{};
-	clear_values[0].color = { { 0.1f, 0.1f, 0.15f, 1.0f } }; // фон
-	clear_values[1].depthStencil = { 1.0f, 0 };               // глубина
+	clear_values[0].color = { { 0.08f, 0.08f, 0.1f, 1.0f } };
+	clear_values[1].depthStencil = { 1.0f, 0 };
 
 	VkRenderPassBeginInfo rp_begin{};
 	rp_begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
