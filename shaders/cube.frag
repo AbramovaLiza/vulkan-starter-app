@@ -4,6 +4,7 @@ layout(binding = 0) uniform UniformBufferObject {
 	mat4 model;
 	mat4 view;
 	mat4 proj;
+	mat4 lightSpace;
 	vec4 cameraPos;
 	vec4 lightDirection;
 	vec4 lightColor;
@@ -12,12 +13,27 @@ layout(binding = 0) uniform UniformBufferObject {
 } ubo;
 
 layout(binding = 1) uniform sampler2D albedoSampler; // текстура вместо сплошного albedo
+layout(binding = 2) uniform sampler2DShadow shadowMap;
 
 layout(location = 0) in vec3 fragPosWorld;
 layout(location = 1) in vec3 fragNormalWorld;
 layout(location = 2) in vec2 fragTexCoord;
+layout(location = 3) in vec4 fragPosLightSpace;
 
 layout(location = 0) out vec4 outColor;
+
+float calculateShadow(vec4 posLightSpace) {
+	vec3 projCoords = posLightSpace.xyz / posLightSpace.w;
+	vec2 shadowUV = projCoords.xy * 0.5 + 0.5;
+
+	if (shadowUV.x < 0.0 || shadowUV.x > 1.0 ||
+	    shadowUV.y < 0.0 || shadowUV.y > 1.0 ||
+	    projCoords.z < 0.0 || projCoords.z > 1.0) {
+		return 1.0;
+	}
+
+	return texture(shadowMap, vec3(shadowUV, projCoords.z));
+}
 
 void main() {
 	vec3 N = normalize(fragNormalWorld);
@@ -37,5 +53,6 @@ void main() {
 	float NdotH = max(dot(N, H), 0.0);
 	vec3 specular = pow(NdotH, shininess) * light * ubo.specular.rgb;
 
-	outColor = vec4(ambient + diffuse + specular, 1.0);
+	float shadow = calculateShadow(fragPosLightSpace);
+	outColor = vec4(ambient + shadow * (diffuse + specular), 1.0);
 }
